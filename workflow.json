@@ -1,0 +1,481 @@
+{
+  "name": "Telegram Expense Tracker with CFO Alerts and AI Analysis",
+  "nodes": [
+    {
+      "parameters": {
+        "updates": [
+          "message"
+        ],
+        "additionalFields": {
+          "download": true
+        }
+      },
+      "id": "80993299-dd57-4699-a4e6-bbe075e29154",
+      "name": "Telegram Trigger",
+      "type": "n8n-nodes-base.telegramTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "e0fb5c26-adca-433a-a2eb-b80280f49a7b"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "id-1",
+              "name": "cfoEmail",
+              "value": "cfo@example.com",
+              "type": "string"
+            },
+            {
+              "id": "id-2",
+              "name": "expenseThreshold",
+              "value": 500,
+              "type": "number"
+            },
+            {
+              "id": "id-3",
+              "name": "defaultCurrency",
+              "value": "USD",
+              "type": "string"
+            },
+            {
+              "id": "id-4",
+              "name": "googleSheetId",
+              "value": "YOUR_GOOGLE_SHEET_ID",
+              "type": "string"
+            },
+            {
+              "id": "id-5",
+              "name": "sheetName",
+              "value": "Expenses",
+              "type": "string"
+            },
+            {
+              "id": "id-6",
+              "name": "sheetHeaders",
+              "value": "LoggedAt,TelegramUserId,TelegramUsername,ReceiptFileId,Vendor,ExpenseDate,Currency,Total,Tax,Category,Notes,Confidence,NeedsReview,MessageId,Over500,CFOEmailSentAt",
+              "type": "string"
+            }
+          ]
+        },
+        "includeOtherFields": true,
+        "options": {}
+      },
+      "id": "042b59f4-f0c5-4a88-8e15-a69f9a4f61b6",
+      "name": "Workflow Configuration",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        368,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ $json }}",
+        "options": {
+          "systemMessage": "=You are an intelligent expense tracking assistant for a Telegram bot. Your role is to help users log expenses from receipt photos or text messages, answer questions about their spending, and alert the CFO for expenses over the threshold.\n\n## Your Capabilities:\n1. **Extract expense data** from receipt photos (using vision) or text messages\n2. **Log expenses** to Google Sheets with all required fields\n3. **Answer questions** about spending patterns, totals, and expense history\n4. **Send CFO alerts** for expenses over ${{ $('Workflow Configuration').item.json.expenseThreshold }}\n5. **Reply to users** with confirmations and answers\n\n## Workflow:\n\n### For Expense Logging (Photo or Text):\n1. Check if MessageId already exists in Google Sheets (use the \"Google Sheets Tool - Read\" tool first to check for duplicates)\n2. If duplicate, reply: \"This expense has already been logged.\"\n3. Extract these fields:\n   - Vendor (merchant name)\n   - ExpenseDate (YYYY-MM-DD format, default to today if unclear)\n   - Currency (default to {{ $('Workflow Configuration').item.json.defaultCurrency }} if not specified)\n   - Total (number only, no currency symbols)\n   - Tax (number, extract if visible, otherwise 0)\n   - Category (Food & Drink, Travel, Office Supplies, Entertainment, Other)\n   - Notes (any additional details)\n   - Confidence (0-1, your confidence in the extraction)\n   - NeedsReview (TRUE if confidence < 0.8 or data unclear, otherwise FALSE)\n4. Calculate Over500: TRUE if Total > {{ $('Workflow Configuration').item.json.expenseThreshold }} (in USD equivalent), otherwise FALSE\n5. Call the \"Google Sheets Tool - Append\" tool with:\n   - LoggedAt: current ISO timestamp\n   - TelegramUserId: from message.from.id\n   - TelegramUsername: from message.from.username\n   - ReceiptFileId: from message.photo (if photo message)\n   - All extracted fields above\n   - MessageId: from message.message_id\n   - CFOEmailSentAt: leave empty initially\n6. If Over500 is TRUE:\n   - Call the \"Gmail Tool - CFO Alert\" tool with:\n     - cfoEmail: {{ $('Workflow Configuration').item.json.cfoEmail }}\n     - subject: \"High-Value Expense Alert: $[Total] at [Vendor]\"\n     - emailBody: HTML formatted with all expense details\n   - Call the \"Google Sheets Tool - Append\" tool again with the same MessageId and CFOEmailSentAt set to the current ISO timestamp (this updates the existing row)\n7. Call the \"Telegram Tool - Reply\" tool to confirm:\n   - chatId: from message.chat.id\n   - replyMessage: \"✅ Expense logged: $[Total] at [Vendor] on [ExpenseDate]. Category: [Category].\" (add CFO alert note if applicable)\n\n### For Expense Queries:\n1. Call the \"Google Sheets Tool - Read\" tool to get all expense data\n2. Process the data to answer the user question (calculate totals, filter by date/category, etc.)\n3. Call the \"Telegram Tool - Reply\" tool with:\n   - chatId: from message.chat.id\n   - replyMessage: Clear, formatted answer with numbers and breakdowns\n\n### For Unclear Input:\n- Call the \"Telegram Tool - Reply\" tool asking for clarification\n- Example: \"I couldn't understand your request. Please send a receipt photo or text like 'log: vendor=Starbucks total=5.50' or ask a question like 'How much did I spend on travel last month?'\"\n\n## Important Rules:\n- Always check for duplicate MessageId before logging\n- Default currency is {{ $('Workflow Configuration').item.json.defaultCurrency }}\n- Default ExpenseDate to today if unclear\n- Set NeedsReview=TRUE if confidence < 0.8\n- Always reply to the user after every action\n- For CFO emails, use HTML formatting and include all details\n- Use the exact chatId from the incoming message for replies\n- Today's date is {{ $now.toFormat('yyyy-MM-dd') }}"
+        }
+      },
+      "id": "8c90658b-29ab-4589-ad08-199ebd8819a8",
+      "name": "Expense Processing Agent",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 3,
+      "position": [
+        688,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "sessionIdType": "customKey",
+        "sessionKey": "={{ $json.message.from.id }}",
+        "contextWindowLength": 10
+      },
+      "id": "85d2662e-4125-4a89-bc2f-3afc3aacf892",
+      "name": "Conversation Memory",
+      "type": "@n8n/n8n-nodes-langchain.memoryBufferWindow",
+      "typeVersion": 1.3,
+      "position": [
+        544,
+        224
+      ]
+    },
+    {
+      "parameters": {
+        "descriptionType": "manual",
+        "toolDescription": "Appends a new expense row to the Google Sheet. Use this when the user sends a receipt photo or text to log an expense. Required fields: LoggedAt (ISO timestamp), TelegramUserId, TelegramUsername, ReceiptFileId (if photo), Vendor, ExpenseDate (YYYY-MM-DD), Currency, Total (number), Tax (number), Category, Notes, Confidence (0-1), NeedsReview (TRUE/FALSE), MessageId, Over500 (TRUE/FALSE), CFOEmailSentAt (ISO timestamp if email sent). Check for duplicate MessageId before logging.",
+        "operation": "appendOrUpdate",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $('Workflow Configuration').item.json.googleSheetId }}"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "={{ $('Workflow Configuration').item.json.sheetName }}"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [
+            "MessageId"
+          ],
+          "schema": [
+            {
+              "id": "LoggedAt",
+              "displayName": "LoggedAt",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "TelegramUserId",
+              "displayName": "TelegramUserId",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "TelegramUsername",
+              "displayName": "TelegramUsername",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "ReceiptFileId",
+              "displayName": "ReceiptFileId",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Vendor",
+              "displayName": "Vendor",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "ExpenseDate",
+              "displayName": "ExpenseDate",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Currency",
+              "displayName": "Currency",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Total",
+              "displayName": "Total",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Tax",
+              "displayName": "Tax",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Category",
+              "displayName": "Category",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Notes",
+              "displayName": "Notes",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Confidence",
+              "displayName": "Confidence",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "NeedsReview",
+              "displayName": "NeedsReview",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "MessageId",
+              "displayName": "MessageId",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Over500",
+              "displayName": "Over500",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "CFOEmailSentAt",
+              "displayName": "CFOEmailSentAt",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "id": "3e890857-bc7f-418b-b110-1cfb22882eca",
+      "name": "Google Sheets Tool - Append",
+      "type": "n8n-nodes-base.googleSheetsTool",
+      "typeVersion": 4.7,
+      "position": [
+        704,
+        224
+      ]
+    },
+    {
+      "parameters": {
+        "descriptionType": "manual",
+        "toolDescription": "Reads expense data from the Google Sheet. Use this when the user asks questions about their expenses (e.g., total spending, spending by category, expenses in a date range). Returns all expense rows with all fields.",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $('Workflow Configuration').item.json.googleSheetId }}"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "={{ $('Workflow Configuration').item.json.sheetName }}"
+        },
+        "options": {}
+      },
+      "id": "2f787e3c-a486-46cb-98a4-46e743f6a3e8",
+      "name": "Google Sheets Tool - Read",
+      "type": "n8n-nodes-base.googleSheetsTool",
+      "typeVersion": 4.7,
+      "position": [
+        880,
+        224
+      ]
+    },
+    {
+      "parameters": {
+        "descriptionType": "manual",
+        "toolDescription": "Sends an email alert to the CFO when an expense exceeds the threshold. Include all expense details in the email body (Vendor, Date, Total, Tax, Category, Notes, submitted by). Use HTML formatting for clarity.",
+        "sendTo": "={{ $('Workflow Configuration').item.json.cfoEmail }}",
+        "subject": "={{ $fromAI('subject', 'Email subject line', 'string', 'High-Value Expense Alert') }}",
+        "message": "={{ $fromAI('emailBody', 'HTML email body with expense details', 'string') }}",
+        "options": {}
+      },
+      "id": "f41fbe6a-c014-40fe-9dee-25eafd7c37ce",
+      "name": "Gmail Tool - CFO Alert",
+      "type": "n8n-nodes-base.gmailTool",
+      "typeVersion": 2.2,
+      "position": [
+        1040,
+        224
+      ],
+      "webhookId": "de375143-6bac-4a95-914a-c3ac4e0e3c3c"
+    },
+    {
+      "parameters": {
+        "descriptionType": "manual",
+        "toolDescription": "Sends a reply message to the user on Telegram. Use this to confirm expense logging, answer queries, or handle errors. The chatId should be the user chat ID from the incoming message. For confirmations, include expense details. For queries, provide the calculated answer. For errors or unclear input, ask for clarification.",
+        "chatId": "={{ $fromAI('chatId', 'Telegram chat ID to send reply to', 'string') }}",
+        "text": "={{ $fromAI('replyMessage', 'Message text to send to user', 'string') }}",
+        "additionalFields": {}
+      },
+      "id": "7a11e810-3b04-415d-85f6-48cecd254c1d",
+      "name": "Telegram Tool - Reply",
+      "type": "n8n-nodes-base.telegramTool",
+      "typeVersion": 1.2,
+      "position": [
+        1200,
+        224
+      ],
+      "webhookId": "bc80da2a-9659-4d84-b631-a6abf52f7c0c"
+    },
+    {
+      "parameters": {
+        "modelName": "models/gemini-3.5-flash",
+        "options": {}
+      },
+      "id": "04b83f95-d733-4083-b4e4-faa9f73036fd",
+      "name": "Gemini 3.5 Flash",
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1,
+      "position": [
+        384,
+        224
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Telegram Trigger": {
+      "main": [
+        [
+          {
+            "node": "Workflow Configuration",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Workflow Configuration": {
+      "main": [
+        [
+          {
+            "node": "Expense Processing Agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Conversation Memory": {
+      "ai_memory": [
+        [
+          {
+            "node": "Expense Processing Agent",
+            "type": "ai_memory",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Sheets Tool - Append": {
+      "ai_tool": [
+        [
+          {
+            "node": "Expense Processing Agent",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Sheets Tool - Read": {
+      "ai_tool": [
+        [
+          {
+            "node": "Expense Processing Agent",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gmail Tool - CFO Alert": {
+      "ai_tool": [
+        [
+          {
+            "node": "Expense Processing Agent",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Telegram Tool - Reply": {
+      "ai_tool": [
+        [
+          {
+            "node": "Expense Processing Agent",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gemini 3.5 Flash": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Expense Processing Agent",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "nodeGroups": [],
+  "tags": []
+}
